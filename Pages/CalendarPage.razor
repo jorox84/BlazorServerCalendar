@@ -1,0 +1,172 @@
+@page "/calendar"
+@inject CalendarService Calendar
+@inject NavigationManager Nav
+@using System.Globalization
+@using Microsoft.AspNetCore.SignalR.Client
+
+<PageTitle>Calendario</PageTitle>
+
+<MudPaper Class="p-3">
+    <MudStack Row="true" Spacing="2" AlignItems="Center">
+        <MudIconButton Icon="@Icons.Material.Filled.ChevronLeft" OnClick="Prev" />
+        <MudButton Variant="Text" OnClick="Today">Oggi</MudButton>
+        <MudIconButton Icon="@Icons.Material.Filled.ChevronRight" OnClick="Next" />
+        <MudText Typo="Typo.h6">@HeaderText</MudText>
+        <MudSpacer />
+        <MudSelect T="CalendarView" @bind-Value="CurrentView" Dense="true">
+            <MudSelectItem Value="CalendarView.Day">Giorno</MudSelectItem>
+            <MudSelectItem Value="CalendarView.Week">Settimana</MudSelectItem>
+            <MudSelectItem Value="CalendarView.Month">Mese</MudSelectItem>
+            <MudSelectItem Value="CalendarView.Timeline">Timeline</MudSelectItem>
+        </MudSelect>
+        <MudSlider @bind-Value="_zoom" Min="1" Max="4" Step="1" Class="w-48" />
+        <MudSelect @bind-Value="_snapMinutes" Dense="true" Class="w-28">
+            <MudSelectItem Value="5">Snap 5'</MudSelectItem>
+            <MudSelectItem Value="10">Snap 10'</MudSelectItem>
+            <MudSelectItem Value="15">Snap 15'</MudSelectItem>
+            <MudSelectItem Value="30">Snap 30'</MudSelectItem>
+        </MudSelect>
+        <MudButton Variant="Outlined" OnClick="ExportIcs" StartIcon="@Icons.Material.Filled.Download">Export ICS</MudButton>
+        <MudButton Variant="Filled" Color="Color.Primary" OnClick="NewEvent" StartIcon="@Icons.Material.Filled.Add">Nuovo</MudButton>
+    </MudStack>
+
+    <MudDivider Class="my-3" />
+
+    @if (CurrentView == CalendarView.Month)
+    {
+        <MonthView Date="@_cursor" Events="@_events" OnEdit="OpenEditor" />
+    }
+    else if (CurrentView == CalendarView.Week)
+    {
+        <WeekView Date="@_cursor" Events="@_events" OnEdit="SaveDirect" Zoom="@_zoom" SnapMinutes="@_snapMinutes" />
+    }
+    else if (CurrentView == CalendarView.Day)
+    {
+        <DayView Date="@_cursor" Events="@_events" OnEdit="SaveDirect" Zoom="@_zoom" SnapMinutes="@_snapMinutes" />
+    }
+    else
+    {
+        <TimelineView Date="@_cursor" Events="@_events" OnEdit="OpenEditor" Zoom="@_zoom" />
+    }
+</MudPaper>
+
+<EventDialog @ref="_dialog" OnSaved="Load" />
+
+@code {
+    private DateTime _cursor = DateTime.Today;
+    private List<CalendarEvent> _events = new();
+    private int _zoom = 2;
+    private int _snapMinutes = 15;
+
+    CalendarView CurrentView { get; set; } = CalendarView.Month;
+    private HubConnection? _hub;
+
+    string HeaderText =>
+        CurrentView switch
+        {
+            CalendarView.Month => _cursor.ToString("MMMM yyyy", CultureInfo.CurrentCulture),
+            CalendarView.Week => $"Settimana {_weekOfYear(_cursor)} · {_firstDayOfWeek(_cursor):d} – {_firstDayOfWeek(_cursor).AddDays(6):d}",
+            CalendarView.Day => _cursor.ToString("dddd dd MMM yyyy", CultureInfo.CurrentCulture),
+            _ => $"Timeline da {_cursor:d}",
+        };
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Load();
+        _hub = new HubConnectionBuilder()
+            .WithUrl(Nav.ToAbsoluteUri("/hubs/events"))
+            .WithAutomaticReconnect()
+            .Build();
+
+        _hub.On<string, int>("EventChanged", async (action, id) =>
+        {
+            await Load();
+            StateHasChanged();
+        });
+
+        await _hub.StartAsync();
+    }
+
+    async Task Load()
+    {
+        var (from, to) = GetRange();
+        _events = await Calendar.GetInRangeAsync(from, to);
+        StateHasChanged();
+    }
+
+    (DateTime from, DateTime to) GetRange() => CurrentView switch
+    {
+        CalendarView.Month => (new DateTime(_cursor.Year, _cursor.Month, 1).AddDays(-7),
+                               new DateTime(_cursor.Year, _cursor.Month, DateTime.DaysInMonth(_cursor.Year, _cursor.Month)).AddDays(7)),
+        CalendarView.Week => (_firstDayOfWeek(_cursor),
+                              _firstDayOfWeek(_cursor).AddDays(7)),
+        CalendarView.Day => (_cursor.Date, _cursor.Date.AddDays(1)),
+        _ => (_cursor.Date, _cursor.Date.AddDays(30)),
+    };
+
+    void Prev()
+    {
+        _cursor = CurrentView switch
+        {
+            CalendarView.Month => _cursor.AddMonths(-1),
+            CalendarView.Week => _cursor.AddDays(-7),
+            CalendarView.Day => _cursor.AddDays(-1),
+            _ => _cursor.AddDays(-30),
+        };
+        _ = Load();
+    }
+
+    void Next()
+    {
+        _cursor = CurrentView switch
+        {
+            CalendarView.Month => _cursor.AddMonths(1),
+            CalendarView.Week => _cursor.AddDays(7),
+            CalendarView.Day => _cursor.AddDays(1),
+            _ => _cursor.AddDays(30),
+        };
+        _ = Load();
+    }
+
+    void Today()
+    {
+        _cursor = DateTime.Today;
+        _ = Load();
+    }
+
+    async Task NewEvent()
+    {
+        await _dialog.OpenAsync(new CalendarEvent
+        {
+            Title = "Nuovo evento",
+            Start = _cursor.Date.AddHours(9),
+            End = _cursor.Date.AddHours(10),
+        });
+    }
+
+    async Task OpenEditor(CalendarEvent ev) => await _dialog.OpenAsync(ev);
+
+    async Task SaveDirect(CalendarEvent ev)
+    {
+        if (ev.Id == 0) await Calendar.AddAsync(ev);
+        else await Calendar.UpdateAsync(ev);
+        await Load();
+    }
+
+    async Task ExportIcs()
+    {
+        var (from, to) = GetRange();
+        var url = $"/ics/export?from={from:o}&to={to:o}";
+        Nav.NavigateTo(url, forceLoad: true);
+    }
+
+    int _weekOfYear(DateTime date) =>
+        CultureInfo.CurrentCulture.Calendar.GetWeekOfYear(date, CalendarWeekRule.FirstFourDayWeek, DayOfWeek.Monday);
+    DateTime _firstDayOfWeek(DateTime date)
+    {
+        int diff = (7 + (date.DayOfWeek - DayOfWeek.Monday)) % 7;
+        return date.AddDays(-diff).Date;
+    }
+}
+
+@code { public enum CalendarView { Day, Week, Month, Timeline } }

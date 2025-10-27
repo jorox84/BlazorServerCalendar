@@ -1,0 +1,21 @@
+@inherits CalendarBaseView
+
+<MudPaper Class="p-2">
+    <MudText Typo="Typo.subtitle1">Timeline (30 giorni)</MudText>
+    <div class="timeline">
+        @foreach (var ev in Events)
+        {
+            var start = ev.Start.Date < Date.Date ? Date.Date : ev.Start.Date;
+            var end = ev.End.Date > Date.AddDays(30).Date ? Date.AddDays(30).Date : ev.End.Date;
+            var left = (start - Date.Date).TotalDays / 30.0 * 100.0;
+            var width = Math.Max(2.5, (end - start).TotalDays / 30.0 * 100.0);
+            <div class="timeline-row">
+                <div class="timeline-bar" style=$"left:{left}%;width:{width}%;background:{ev.Color ?? "#0ea5e9"}"
+                     title="@($"{ev.Title} · {ev.Start:g} – {ev.End:g}")"
+                     @onclick="(()=>OnEdit.InvokeAsync(ev))">
+                    @ev.Title
+                </div>
+            </div>
+        }
+    </div>
+</MudPaper>

@@ -1,0 +1,91 @@
+@inject CalendarService Service
+<MudDialog @ref="_mudDialogRef">
+    <DialogContent>
+        <MudText Typo="Typo.h6">@(_model.Id == 0 ? "Nuovo evento" : "Modifica evento")</MudText>
+        <EditForm Model="_model">
+            <MudTextField @bind-Value="_model.Title" Label="Titolo" Required="true" />
+            <MudDatePicker @bind-Date="_startDate" Label="Data inizio" />
+            <MudTimePicker @bind-Time="_startTime" Label="Ora inizio" Disabled="_model.AllDay" />
+            <MudDatePicker @bind-Date="_endDate" Label="Data fine" />
+            <MudTimePicker @bind-Time="_endTime" Label="Ora fine" Disabled="_model.AllDay" />
+            <MudCheckBox @bind-Checked="_model.AllDay" Label="Tutto il giorno" />
+            <MudTextField @bind-Value="_model.Location" Label="Luogo" />
+            <MudTextField @bind-Value="_model.Color" Label="Colore (hex)" />
+            <MudTextField @bind-Value="_model.RRule" Label="RRULE (RFC5545, es. FREQ=WEEKLY;BYDAY=MO,WE)" />
+            <MudTextField @bind-Value="_model.Description" Lines="3" Label="Descrizione" />
+        </EditForm>
+    </DialogContent>
+    <DialogActions>
+        @if (_model.Id != 0)
+        {
+            <MudButton Color="Color.Error" Variant="Text" OnClick="Delete">Elimina</MudButton>
+        }
+        <MudSpacer />
+        <MudButton Variant="Text" OnClick="Close">Annulla</MudButton>
+        <MudButton Color="Color.Primary" OnClick="Save">Salva</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private MudDialog _mudDialogRef = default!;
+    private CalendarEvent _model = new();
+    private DateTime? _startDate;
+    private TimeSpan? _startTime;
+    private DateTime? _endDate;
+    private TimeSpan? _endTime;
+
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    public async Task OpenAsync(CalendarEvent model)
+    {
+        _model = new CalendarEvent
+        {
+            Id = model.Id,
+            Title = model.Title,
+            Start = model.Start,
+            End = model.End,
+            Location = model.Location,
+            Description = model.Description,
+            Color = model.Color,
+            AllDay = model.AllDay,
+            RRule = model.RRule
+        };
+        _startDate = _model.Start.Date;
+        _endDate = _model.End.Date;
+        _startTime = _model.Start.TimeOfDay;
+        _endTime = _model.End.TimeOfDay;
+
+        await InvokeAsync(StateHasChanged);
+        await _mudDialogRef.Show();
+    }
+
+    void Close() => _mudDialogRef.Close();
+
+    async Task Save()
+    {
+        var startDate = _startDate ?? DateTime.Today;
+        var endDate = _endDate ?? startDate;
+        var start = _model.AllDay ? startDate : startDate.Add(_startTime ?? new TimeSpan(9,0,0));
+        var end = _model.AllDay ? endDate.AddDays(1) : endDate.Add(_endTime ?? new TimeSpan(10,0,0));
+        if (end < start) end = start.AddHours(1);
+
+        _model.Start = start;
+        _model.End = end;
+
+        if (_model.Id == 0) await Service.AddAsync(_model);
+        else await Service.UpdateAsync(_model);
+
+        Close();
+        if (OnSaved.HasDelegate) await OnSaved.InvokeAsync();
+    }
+
+    async Task Delete()
+    {
+        if (_model.Id != 0)
+        {
+            await Service.DeleteAsync(_model.Id);
+            Close();
+            if (OnSaved.HasDelegate) await OnSaved.InvokeAsync();
+        }
+    }
+}

@@ -1,0 +1,104 @@
+@inherits CalendarBaseView
+@inject IJSRuntime JS
+
+<div id="dayGrid" class="week-grid single-day">
+    <div class="time-col">
+        @for (int h = 0; h < 24; h++)
+        {
+            <div class="time-slot">@($"{h:00}:00")</div>
+        }
+    </div>
+    <div class="day-col">
+        <div class="day-title">@Date.ToString("dddd dd MMM")</div>
+        <div class="slots">
+            @{
+                var dayEvents = Events.Where(e => e.Start.Date <= Date.Date && e.End.Date >= Date.Date)
+                                      .Select(e => SliceToDay(e, Date))
+                                      .OrderBy(e => e.Start).ToList();
+                var layout = ComputeColumns(dayEvents);
+            }
+            @for (int i = 0; i < dayEvents.Count; i++)
+            {
+                var ev = dayEvents[i];
+                var top = (ev.Start - Date.Date).TotalHours / 24.0 * 100.0;
+                var height = Math.Max(4, (ev.End - ev.Start).TotalHours / 24.0 * 100.0);
+
+                var colIndex = layout[i].col;
+                var colCount = layout[i].count;
+                var width = 100.0 / Math.Max(1, colCount);
+                var left = colIndex * width;
+
+                <div class="event-block"
+                     data-event-id="@ev.Id"
+                     data-start-ms="@((ev.Start - Date.Date).TotalMilliseconds)"
+                     data-end-ms="@((ev.End - Date.Date).TotalMilliseconds)"
+                     style=$"top:{top}%;height:{height}%;left:{left}%;width:calc({width}% - 12px);background:{ev.Color ?? "#16a34a"}"
+                     @onclick="(()=>OnEdit.InvokeAsync(ev))">
+                    <span class="event-title">@ev.Title</span>
+                    <div class="resize-handle"></div>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    DotNetObjectReference<DayView>? _ref;
+    [Parameter] public int Zoom { get; set; } = 2;
+    [Parameter] public int SnapMinutes { get; set; } = 15;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _ref = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("CalendarDnD.init", "dayGrid", new {
+                dotnetRef = _ref,
+                dayStartTicks = Date.Date.Ticks,
+                isWeek = false,
+                snap = SnapMinutes
+            });
+        }
+    }
+
+    [JSInvokable] public Task JsZoomDelta(int delta) => Task.CompletedTask;
+
+    [JSInvokable] public async Task JsApplyMoveResize(int eventId, long startMs, long endMs)
+    {
+        var ev = Events.FirstOrDefault(e => e.Id == eventId);
+        if (ev is null) return;
+        ev.Start = Date.Date.AddMilliseconds(startMs);
+        ev.End = Date.Date.AddMilliseconds(endMs);
+        await OnEdit.InvokeAsync(ev);
+    }
+
+    CalendarEvent SliceToDay(CalendarEvent e, DateTime day)
+    {
+        var start = e.Start < day ? day : e.Start;
+        var end = e.End > day.AddDays(1) ? day.AddDays(1) : e.End;
+        return new CalendarEvent
+        {
+            Id = e.Id, Title = e.Title,
+            Start = start, End = end,
+            Color = e.Color, AllDay = e.AllDay,
+            Description = e.Description, Location = e.Location, RRule = e.RRule
+        };
+    }
+
+    record Slot(int col, int count);
+    List<Slot> ComputeColumns(List<CalendarEvent> items)
+    {
+        var ends = new List<DateTime>();
+        var cols = new List<int>();
+        foreach (var e in items)
+        {
+            int col = 0;
+            while (col < ends.Count && ends[col] > e.Start) col++;
+            if (col == ends.Count) ends.Add(e.End);
+            else ends[col] = e.End;
+            cols.Add(col);
+        }
+        var totalCols = (cols.Count == 0) ? 1 : cols.Max() + 1;
+        return cols.Select(c => new Slot(c, totalCols)).ToList();
+    }
+}

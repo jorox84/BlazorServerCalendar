@@ -1,0 +1,20 @@
+@inherits LayoutComponentBase
+
+<MudThemeProvider />
+<MudThemeManager />
+<MudDialogProvider />
+<MudSnackbarProvider />
+
+<MudLayout>
+    <MudAppBar Elevation="2">
+        <MudIconButton Icon="@Icons.Material.Filled.CalendarMonth" Edge="Start" Color="Color.Inherit" />
+        <MudText Typo="Typo.h6">Blazor Calendar</MudText>
+        <MudSpacer />
+        <MudButton Variant="Text" Href="/">Home</MudButton>
+        <MudButton Variant="Text" Href="/calendar">Calendar</MudButton>
+    </MudAppBar>
+
+    <MudMainContent Class="p-4">
+        @Body
+    </MudMainContent>
+</MudLayout>

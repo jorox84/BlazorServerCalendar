@@ -1,0 +1,108 @@
+@inherits CalendarBaseView
+@inject IJSRuntime JS
+
+<div id="weekGrid" class="week-grid">
+    <div class="time-col">
+        @for (int h = 0; h < 24; h++)
+        {
+            <div class="time-slot">@($"{h:00}:00")</div>
+        }
+    </div>
+    @for (int d = 0; d < 7; d++)
+    {
+        var day = StartOfWeek.AddDays(d);
+        var dayEvents = Events.Where(e => e.Start.Date <= day.Date && e.End.Date >= day.Date)
+                              .Select(e => SliceToDay(e, day))
+                              .OrderBy(e => e.Start).ToList();
+        var layout = ComputeColumns(dayEvents);
+
+        <div class="day-col">
+            <div class="day-title">@day.ToString("ddd dd")</div>
+            <div class="slots">
+                @for (int i = 0; i < dayEvents.Count; i++)
+                {
+                    var ev = dayEvents[i];
+                    var top = (ev.Start - day.Date).TotalHours / 24.0 * 100.0;
+                    var height = Math.Max(4, (ev.End - ev.Start).TotalHours / 24.0 * 100.0);
+
+                    var colIndex = layout[i].col;
+                    var colCount = layout[i].count;
+                    var width = 100.0 / Math.Max(1, colCount);
+                    var left = colIndex * width;
+
+                    <div class="event-block"
+                         data-event-id="@ev.Id"
+                         data-start-ms="@((ev.Start - day.Date).TotalMilliseconds)"
+                         data-end-ms="@((ev.End - day.Date).TotalMilliseconds)"
+                         style=$"top:{top}%;height:{height}%;left:{left}%;width:calc({width}% - 12px);background:{ev.Color ?? "#4F46E5"}"
+                         @onclick="(()=>OnEdit.InvokeAsync(ev))">
+                        <span class="event-title">@ev.Title</span>
+                        <div class="resize-handle"></div>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    DotNetObjectReference<WeekView>? _ref;
+    [Parameter] public int Zoom { get; set; } = 2;
+    [Parameter] public int SnapMinutes { get; set; } = 15;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _ref = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("CalendarDnD.init", "weekGrid", new {
+                dotnetRef = _ref,
+                dayStartTicks = StartOfWeek.Date.Ticks,
+                isWeek = true,
+                snap = SnapMinutes
+            });
+        }
+    }
+
+    [JSInvokable] public Task JsZoomDelta(int delta) => Task.CompletedTask;
+
+    [JSInvokable] public async Task JsApplyMoveResize(int eventId, long startMs, long endMs, int dayIndex)
+    {
+        var ev = Events.FirstOrDefault(e => e.Id == eventId);
+        if (ev is null) return;
+        var targetDay = StartOfWeek.Date.AddDays(dayIndex);
+        ev.Start = targetDay.AddMilliseconds(startMs);
+        ev.End = targetDay.AddMilliseconds(endMs);
+        await OnEdit.InvokeAsync(ev);
+    }
+
+    CalendarEvent SliceToDay(CalendarEvent e, DateTime day)
+    {
+        var start = e.Start < day ? day : e.Start;
+        var end = e.End > day.AddDays(1) ? day.AddDays(1) : e.End;
+        return new CalendarEvent
+        {
+            Id = e.Id, Title = e.Title,
+            Start = start, End = end,
+            Color = e.Color, AllDay = e.AllDay,
+            Description = e.Description, Location = e.Location, RRule = e.RRule
+        };
+    }
+
+    record Slot(int col, int count);
+    List<Slot> ComputeColumns(List<CalendarEvent> items)
+    {
+        var ends = new List<DateTime>();
+        var cols = new List<int>();
+        foreach (var e in items)
+        {
+            int col = 0;
+            while (col < ends.Count && ends[col] > e.Start) col++;
+            if (col == ends.Count) ends.Add(e.End);
+            else ends[col] = e.End;
+            cols.Add(col);
+        }
+        var totalCols = (cols.Count == 0) ? 1 : cols.Max() + 1;
+        return cols.Select(c => new Slot(c, totalCols)).ToList();
+    }
+}

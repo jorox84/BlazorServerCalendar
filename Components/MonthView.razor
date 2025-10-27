@@ -1,0 +1,48 @@
+@using System.Globalization
+@inherits CalendarBaseView
+
+<MudGrid Class="month-grid">
+    @foreach (var day in DaysInMonth)
+    {
+        var dayEvents = Events.Where(e => e.Start.Date <= day.Date && e.End.Date >= day.Date).ToList();
+        <MudItem xs="12" sm="6" md="4" lg="3" xl="2" Class="day-cell @((day.Month==Date.Month)? "current-month":"other-month")">
+            <div class="day-header">
+                <span class="day-number">@day.Day</span>
+                <MudSpacer />
+                <MudIconButton Icon="@Icons.Material.Filled.Add" Size="Size.Small" OnClick="() => CreateQuick(day)" />
+            </div>
+            <div class="events">
+                @foreach (var ev in dayEvents.Take(4))
+                {
+                    <MudChip Style=$"background:{ev.Color ?? "#64748b"};color:white;"
+                             Class="event-chip"
+                             OnClick="()=>OnEdit.InvokeAsync(ev)">@ev.Title</MudChip>
+                }
+                @if (dayEvents.Count > 4)
+                {
+                    <MudText Class="more">+@(dayEvents.Count - 4) altri…</MudText>
+                }
+            </div>
+        </MudItem>
+    }
+</MudGrid>
+
+@code {
+    List<DateTime> DaysInMonth => Enumerable.Range(0, 42)
+        .Select(i => StartOfGrid.AddDays(i)).ToList();
+
+    DateTime StartOfGrid
+        => FirstOfMonth.AddDays(-(((int)FirstOfMonth.DayOfWeek + 6) % 7));
+
+    DateTime FirstOfMonth => new DateTime(Date.Year, Date.Month, 1);
+
+    async Task CreateQuick(DateTime day)
+    {
+        await OnEdit.InvokeAsync(new CalendarEvent
+        {
+            Title = "Nuovo",
+            Start = day.Date.AddHours(9),
+            End = day.Date.AddHours(10)
+        });
+    }
+}
